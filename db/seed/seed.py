@@ -32,6 +32,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from db.models import Problem, TestCase, TestResult  # noqa: E402
+from db.urls import normalize_database_url  # noqa: E402
 from shared.enums import OutputMode  # noqa: E402
 
 REQUIRED_FILES = ("metadata.json", "statement.md", "sample.json", "hidden.json")
@@ -359,9 +360,10 @@ def main(argv=None) -> int:
         print(f"Invalid problem content, nothing was written:\n{exc}", file=sys.stderr)
         return 2
 
-    shown_url = make_url(args.database_url).render_as_string(hide_password=True)
+    database_url = normalize_database_url(args.database_url)
+    shown_url = make_url(database_url).render_as_string(hide_password=True)
     print(f"Seeding {len(problems)} problem(s) from {args.problems_dir} into {shown_url}")
-    engine = create_engine(args.database_url, pool_pre_ping=True)
+    engine = create_engine(database_url, pool_pre_ping=True)
     session = None
     try:
         ensure_schema(engine)

@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from db.models import Problem, Submission, TestCase, TestResult
+from db.urls import normalize_database_url
 from shared.contracts import TestCaseContract, TestResultDraft
 from shared.enums import (
     TERMINAL_STATUSES,
@@ -83,7 +84,7 @@ class _PostgresStore:
                         # connections without closing them for the parent.
                         self._engine.dispose(close=False)
                     self._engine = create_engine(
-                        url, pool_pre_ping=True, pool_size=5, max_overflow=5
+                        normalize_database_url(url), pool_pre_ping=True, pool_size=5, max_overflow=5
                     )
                     self._pid = os.getpid()
                 self._sessions = sessionmaker(self._engine, expire_on_commit=False)

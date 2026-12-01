@@ -17,6 +17,7 @@ from sqlalchemy import create_engine, pool
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from db.models import Base  # noqa: E402
+from db.urls import normalize_database_url  # noqa: E402
 
 config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
@@ -32,7 +33,7 @@ def get_url() -> str:
             "DATABASE_URL is not set. Example: "
             "postgresql+psycopg://codeeval:codeeval@localhost:5433/codeeval"
         )
-    return url
+    return normalize_database_url(url)
 
 
 def run_migrations_offline() -> None:
