@@ -1,49 +1,32 @@
-# Student 2 seed instructions
+# Seed script
 
-Owner: Student 2. Student 1 does not own seed data or hidden tests.
+Owner: Student 2. `seed.py` loads problems and test cases from the private `code-evaluation-problems`
+repository into PostgreSQL. Problem data is never copied into the API or worker images.
 
-Use this directory to load problem statements, sample cases, and hidden test cases into PostgreSQL. Problem data comes from the private `code-evaluation-problems` repository and must not be copied into API or worker images.
-
-## Expected inputs
-
+## Input format
 ```text
-problems/<problem-slug>/statement.md
-problems/<problem-slug>/sample.json
-problems/<problem-slug>/hidden.json
+problems/<slug>/metadata.json   id, title, time_limit_ms, memory_limit_mb, output_mode
+problems/<slug>/statement.md    public statement
+problems/<slug>/sample.json     public examples (is_hidden false)
+problems/<slug>/hidden.json     grading tests (is_hidden true)
 ```
-
-Each JSON file should contain test cases with these fields:
-
+Every test case needs a fixed `id`:
 ```json
-{
-  "stdin": "2\n",
-  "expected_stdout": "4\n",
-  "is_hidden": true
-}
+{ "id": "00000000-0000-0000-0001-000000000001", "stdin": "2\n", "expected_stdout": "4\n", "is_hidden": false }
 ```
+The id rules are in `problems/README.md` of the problems repository.
 
-## Seed script contract
-
-Implement `db/seed/seed.py` to:
-
-1. Read problem metadata from the private problems repo.
-2. Insert or update rows in `problems`.
-3. Insert or update rows in `test_cases`.
-4. Use stable UUIDs so repeated seeding is idempotent.
-5. Mark sample cases with `is_hidden=false` and hidden cases with `is_hidden=true`.
-6. Print a summary of inserted/updated problems and test cases.
-
-## Example command
-
-```bash
-python3 db/seed/seed.py \
-  --problems-dir ../code-evaluation-problems/problems \
-  --database-url "$DATABASE_URL"
+## Command (after `alembic upgrade head`)
+```powershell
+python db/seed/seed.py --problems-dir ../code-evaluation-problems/problems --database-url $env:DATABASE_URL
 ```
+`--database-url` defaults to the `DATABASE_URL` environment variable. Options: `--dry-run` (show what would
+change, write nothing) and `--prune` (delete test cases removed from the files, unless old results use them).
 
-## Rules
-
-- Never expose hidden expected output through `/api/v1/problems`.
-- Never commit secrets, private problem data, or generated database dumps.
-- Seed only after `alembic upgrade head`.
-- Add a small sample problem for local API/worker smoke tests.
+## Behaviour
+- Idempotent: rows are matched by their fixed UUID; a second run reports `unchanged`.
+- Validates everything first and reports all errors at once; it is one transaction, so nothing is written on error.
+- Never creates tables; it refuses to run before the migration.
+- The `is_hidden` flag comes from the file name (`sample.json` or `hidden.json`).
+- Never prints test content. Exit codes: 0 success, 1 database problem, 2 invalid content or arguments.
+- Tested in `db/tests/test_seed.py`.
