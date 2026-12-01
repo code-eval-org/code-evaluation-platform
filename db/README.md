@@ -137,3 +137,63 @@ Student 1 does not add this wiring to API/worker startup; Student 2 or the deplo
 4. Result writes are idempotent: repeating a task does not duplicate or partially overwrite results.
 5. Stale jobs are requeued safely and terminal submissions are never reclaimed.
 6. API and worker tests continue to pass with fake stores; real-store integration tests are added by Student 2.
+
+## Implementation notes (Student 2)
+
+### Quick start
+```powershell
+$env:DATABASE_URL = "postgresql+psycopg://codeeval:codeeval@localhost:5433/codeeval"
+$env:ALEMBIC_CONFIG = "db/migrations/alembic.ini"
+alembic upgrade head
+python db/seed/seed.py --problems-dir ../code-evaluation-problems/problems
+```
+Plain `postgresql://` URLs (as in the Kubernetes secrets) are accepted and use the psycopg 3 driver.
+
+### What is where
+| Path | Content |
+|---|---|
+| `db/models.py` | SQLAlchemy models, with the required index and constraint names |
+| `db/migrations/` | Alembic configuration and revisions (`alembic.ini` is found through `ALEMBIC_CONFIG`) |
+| `db/adapters.py` | `SqlAlchemySubmissionStore` (API) and `SqlAlchemyEvaluationStore` (worker) |
+| `db/api_app.py`, `db/worker_app.py` | Entry points that plug the stores into Student 1's API and worker |
+| `db/seed/seed.py` | Idempotent loader for the problems repository (`--dry-run`, `--prune`) |
+| `db/tests/` | 146 tests on a real PostgreSQL |
+
+### Starting the services
+```
+uvicorn db.api_app:app --host 0.0.0.0 --port 8000
+celery -A db.worker_app:celery_app worker -Q evaluation
+```
+The stale-job sweeper is the Celery task `worker.tasks.requeue_stale_submissions`; it must be scheduled
+(Kubernetes: the `stale-job-sweeper` CronJob).
+
+### Behaviour worth knowing
+- `create` is idempotent on `submission_id`; an unknown `problem_id` raises `ProblemNotFoundError`.
+- The output of results of **hidden** test cases (`actual_stdout`, `stderr`) is never returned by the store;
+  status, exit code and duration are.
+- `claim_job` locks the row, accepts a `running` submission (redelivery) and returns `None` for finished ones.
+- `save_results` is one transaction (replace results, set final status and `finished_at`). The caller must
+  still own the claim, otherwise `ClaimLostError`.
+- `find_stale_running` resets old `running` submissions to `queued` and clears `worker_id` and `started_at`
+  (`FOR UPDATE SKIP LOCKED`, safe with several sweepers).
+- The seed never creates tables and aborts without writing anything if the content is invalid.
+
+### Tests
+```powershell
+$env:TEST_DATABASE_URL = "postgresql+psycopg://codeeval:codeeval@localhost:5433/codeeval_test"
+python -m pytest db/tests
+```
+The database name must end with `_test`: the fixtures drop and rebuild the schema. Without
+`TEST_DATABASE_URL` the database tests are skipped.
+
+### Backup and restore
+```powershell
+docker exec codeeval-pg pg_dump -U codeeval -Fc -f /tmp/codeeval.dump codeeval
+docker cp codeeval-pg:/tmp/codeeval.dump .\backups\codeeval.dump
+```
+Restore into an empty database with `pg_restore --no-owner -d <database> codeeval.dump`, then check
+`alembic current` (expected `0001 (head)`). Dumps contain submitted code and hidden tests: never commit them.
+
+### Known limitations
+- `worker_id` identifies a container, not a process.
+- The API answers 500 (not 404) for an unknown `problem_id` until the route handles `ProblemNotFoundError`.
