@@ -16,6 +16,10 @@ from shared.store_contracts import (
 )
 
 
+class ProblemNotFoundError(LookupError):
+    pass
+
+
 def make_detail(submission_id: UUID, problem_id: UUID) -> SubmissionDetail:
     return SubmissionDetail(
         submission=SubmissionRecord(
@@ -41,13 +45,16 @@ def make_detail(submission_id: UUID, problem_id: UUID) -> SubmissionDetail:
 
 
 class FakeSubmissionStore:
-    def __init__(self, detail: SubmissionDetail):
+    def __init__(self, detail: SubmissionDetail, missing_problem_id: UUID | None = None):
         self.detail = detail
+        self.missing_problem_id = missing_problem_id
 
     def ping(self) -> None:
         return None
 
     def create(self, problem_id, code, submission_id=None):
+        if problem_id == self.missing_problem_id:
+            raise ProblemNotFoundError(str(problem_id))
         return self.detail
 
     def get(self, submission_id):
@@ -86,6 +93,31 @@ def test_submit_enqueues_and_returns_202(monkeypatch):
     assert response.status_code == 202
     assert response.json()["status"] == "queued"
     assert enqueued == [submission_id]
+
+
+def test_submit_returns_404_for_unknown_problem(monkeypatch):
+    submission_id = uuid4()
+    problem_id = uuid4()
+    configure_submission_store(
+        app,
+        FakeSubmissionStore(make_detail(submission_id, problem_id), missing_problem_id=problem_id),
+    )
+    enqueued = []
+    monkeypatch.setattr(routes, "enqueue_submission", lambda value: enqueued.append(value))
+
+    client = Client(app)
+    response = client.post(
+        "/api/v1/submissions",
+        json={
+            "submission_id": str(submission_id),
+            "problem_id": str(problem_id),
+            "code": "print(2)\n",
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Problem not found"
+    assert enqueued == []
 
 
 def test_read_submission_and_problems_use_store_contract():

@@ -124,8 +124,8 @@ Then run:
 ```bash
 export PYTHONPATH=.
 pip install -r db/requirements.txt
-uvicorn services.api.app.main:app --reload
-celery -A services.worker.worker.tasks:celery_app worker --loglevel=INFO -Q evaluation
+uvicorn db.api_app:app --reload
+celery -A db.worker_app:celery_app worker --loglevel=INFO -Q evaluation
 ```
 
 Run the stale-job sweeper on a schedule:
