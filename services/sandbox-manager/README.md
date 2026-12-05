@@ -36,7 +36,7 @@ One ephemeral container is created per test case and removed in a `finally` bloc
 - ulimits for `NOFILE`, `FSIZE`, `CPU`;
 - hard wall-clock timeout, `kill`, then container removal.
 
-Code and stdin are copied into `/tmp` with `put_archive`; stdout and stderr are read back as separate files so the response fields match the contract exactly.
+The container starts with a read-only rootfs, then code and stdin are staged into the writable `/tmp` tmpfs with an in-container `exec` handshake. The submission runs as the container's main process, and its stdout/stderr are read from container logs so the response fields match the contract exactly.
 
 ## Run locally
 

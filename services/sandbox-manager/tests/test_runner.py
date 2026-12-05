@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import io
-import tarfile
+import base64
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,15 +13,6 @@ from shared.contracts import SandboxLimits, SandboxRunRequest
 
 class ReadTimeout(Exception):
     """Stand-in for requests.exceptions.ReadTimeout."""
-
-
-def _archive(name: str, data: bytes) -> bytes:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        info = tarfile.TarInfo(name)
-        info.size = len(data)
-        archive.addfile(info, io.BytesIO(data))
-    return buffer.getvalue()
 
 
 class FakeContainer:
@@ -45,9 +35,10 @@ class FakeContainer:
         self.kwargs: dict[str, Any] = {}
         self.command: list[str] | None = None
         self.image: str | None = None
-        self.input_path: str | None = None
-        self.input_data: bytes | None = None
+        self.exec_command: list[str] | None = None
+        self.exec_environment: dict[str, str] | None = None
         self.started = False
+        self.executed_after_start = False
         self.killed = False
         self.removed = False
 
@@ -55,9 +46,15 @@ class FakeContainer:
     def containers(self) -> "FakeContainer":  # pragma: no cover - symmetry helper
         return self
 
-    def put_archive(self, path: str, data: bytes) -> None:
-        self.input_path = path
-        self.input_data = data
+    def exec_run(
+        self,
+        command: list[str],
+        environment: dict[str, str] | None = None,
+    ) -> SimpleNamespace:
+        self.exec_command = command
+        self.exec_environment = environment
+        self.executed_after_start = self.started
+        return SimpleNamespace(exit_code=0, output=b"")
 
     def start(self) -> None:
         self.started = True
@@ -67,15 +64,19 @@ class FakeContainer:
             raise ReadTimeout("wall clock exceeded")
         return {"StatusCode": self.exit_code}
 
+    def logs(self, stdout: bool = True, stderr: bool = True) -> bytes:
+        payload = b""
+        if stdout:
+            payload += self.stdout
+        if stderr:
+            payload += self.stderr
+        return payload
+
     def kill(self) -> None:
         self.killed = True
 
     def reload(self) -> None:
         self.attrs = {"State": {"ExitCode": self.exit_code, "OOMKilled": self.oom}}
-
-    def get_archive(self, path: str) -> tuple[list[bytes], dict[str, Any]]:
-        data = self.stdout if path.endswith("stdout.txt") else self.stderr
-        return ([_archive(path.rsplit("/", 1)[-1], data)], {})
 
     def remove(self, force: bool = False) -> None:
         self.removed = True
@@ -149,6 +150,7 @@ def test_run_captures_output_and_applies_isolation_controls() -> None:
     }
     assert container.image == "code-eval-python:3.12-slim"
     assert container.started is True
+    assert container.executed_after_start is True
     assert container.removed is True
 
 
@@ -167,7 +169,10 @@ def test_runner_refuses_images_outside_the_allowlist() -> None:
 
 def test_runner_kills_container_on_wall_clock_timeout() -> None:
     runner, container = _runner(FakeContainer(timeout=True))
-    result = runner.run(_request())
+    request = _request()
+    request.limits.time_limit_ms = 10
+    request.limits.wall_timeout_ms = 10
+    result = runner.run(request)
     assert result.timed_out is True
     assert container.killed is True
     assert container.removed is True
@@ -180,14 +185,13 @@ def test_runner_reports_oom_kill() -> None:
     assert result.exit_code == 137
 
 
-def test_input_archive_contains_code_and_stdin() -> None:
+def test_stage_inputs_encodes_code_and_stdin() -> None:
     runner, container = _runner(FakeContainer())
     runner.run(_request())
-    assert container.input_path == "/tmp"
-    assert container.input_data is not None
-    with tarfile.open(fileobj=io.BytesIO(container.input_data), mode="r") as archive:
-        names = archive.getnames()
-        assert "submission.py" in names
-        assert "stdin.txt" in names
-        assert archive.extractfile("submission.py").read() == b"print(2)"
-        assert archive.extractfile("stdin.txt").read() == b"3\n"
+    assert container.exec_environment is not None
+    assert base64.b64decode(
+        container.exec_environment["CODE_EVAL_CODE_B64"]
+    ) == b"print(2)"
+    assert base64.b64decode(
+        container.exec_environment["CODE_EVAL_STDIN_B64"]
+    ) == b"3\n"

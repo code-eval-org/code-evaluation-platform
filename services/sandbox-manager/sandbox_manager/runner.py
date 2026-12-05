@@ -6,9 +6,8 @@ without a Docker daemon. A client can be injected for testing.
 
 from __future__ import annotations
 
-import io
+import base64
 import math
-import tarfile
 import time
 from typing import Any
 
@@ -19,7 +18,20 @@ from .config import SandboxSettings
 _RUN_COMMAND = [
     "/bin/sh",
     "-c",
-    "python /tmp/submission.py < /tmp/stdin.txt > /tmp/stdout.txt 2> /tmp/stderr.txt",
+    (
+        "while [ ! -f /tmp/.ready ]; do sleep 0.01; done; "
+        "exec python /tmp/submission.py < /tmp/stdin.txt"
+    ),
+]
+
+_STAGE_INPUTS_COMMAND = [
+    "/bin/sh",
+    "-c",
+    (
+        'printf %s "$CODE_EVAL_CODE_B64" | base64 -d > /tmp/submission.py; '
+        'printf %s "$CODE_EVAL_STDIN_B64" | base64 -d > /tmp/stdin.txt; '
+        "touch /tmp/.ready"
+    ),
 ]
 
 
@@ -43,11 +55,13 @@ class DockerRunner:
                 import docker
             except ImportError as exc:  # pragma: no cover - deployment concern
                 raise DockerUnavailable("docker sdk is not installed") from exc
-            kwargs: dict[str, Any] = {}
-            if self._settings.docker_base_url:
-                kwargs["base_url"] = self._settings.docker_base_url
             try:
-                self._client = docker.from_env(**kwargs)
+                if self._settings.docker_base_url:
+                    self._client = docker.DockerClient(
+                        base_url=self._settings.docker_base_url
+                    )
+                else:
+                    self._client = docker.from_env()
             except Exception as exc:  # pragma: no cover - deployment concern
                 raise DockerUnavailable("docker daemon is unreachable") from exc
         return self._client
@@ -72,13 +86,14 @@ class DockerRunner:
                 _RUN_COMMAND,
                 **self._container_kwargs(request),
             )
-            container.put_archive("/tmp", self._input_archive(request))
             container.start()
+            self._stage_inputs(container, request)
             wait_result, timed_out = self._wait(
                 container, request.limits.wall_timeout_ms / 1000.0
             )
-            stdout = self._read_output(container, "/tmp/stdout.txt")
-            stderr = self._read_output(container, "/tmp/stderr.txt")
+            stdout = self._read_log(container, stdout=True, stderr=False)
+            stderr = self._read_log(container, stdout=False, stderr=True)
+            container.reload()
             oom_killed = self._oom_killed(container)
             exit_code = self._exit_code(container, wait_result)
         except (DockerRejected, DockerUnavailable):
@@ -138,24 +153,30 @@ class DockerRunner:
                 "PYTHONHASHSEED": "0",
             },
             "labels": {"code-eval.run-id": request.run_id[:128]},
+            "log_config": {
+                "Type": "json-file",
+                "Config": {
+                    "max-size": str(self._settings.max_output_bytes + 4096),
+                    "max-file": "1",
+                },
+            },
         }
 
     @staticmethod
-    def _input_archive(request: SandboxRunRequest) -> bytes:
-        files = {
-            "submission.py": request.code.encode("utf-8"),
-            "stdin.txt": request.stdin.encode("utf-8"),
-        }
-        buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w") as archive:
-            for name, payload in files.items():
-                info = tarfile.TarInfo(name)
-                info.size = len(payload)
-                info.mode = 0o444
-                info.uid = 65534
-                info.gid = 65534
-                archive.addfile(info, io.BytesIO(payload))
-        return buffer.getvalue()
+    def _stage_inputs(container: Any, request: SandboxRunRequest) -> None:
+        result = container.exec_run(
+            _STAGE_INPUTS_COMMAND,
+            environment={
+                "CODE_EVAL_CODE_B64": base64.b64encode(
+                    request.code.encode("utf-8")
+                ).decode("ascii"),
+                "CODE_EVAL_STDIN_B64": base64.b64encode(
+                    request.stdin.encode("utf-8")
+                ).decode("ascii"),
+            },
+        )
+        if getattr(result, "exit_code", 0) != 0:
+            raise DockerUnavailable("failed to stage sandbox inputs")
 
     @staticmethod
     def _wait(container: Any, timeout_s: float) -> tuple[dict[str, Any], bool]:
@@ -163,7 +184,7 @@ class DockerRunner:
             result = container.wait(timeout=timeout_s)
             return (result if isinstance(result, dict) else {}), False
         except Exception as exc:
-            if type(exc).__name__ != "ReadTimeout":
+            if not DockerRunner._is_timeout(exc):
                 raise
             try:
                 container.kill()
@@ -172,17 +193,23 @@ class DockerRunner:
             result = container.wait(timeout=5)
             return (result if isinstance(result, dict) else {}), True
 
-    def _read_output(self, container: Any, path: str) -> str:
+    @staticmethod
+    def _is_timeout(exc: BaseException) -> bool:
+        current: BaseException | None = exc
+        while current is not None:
+            if isinstance(current, TimeoutError):
+                return True
+            if "timeout" in type(current).__name__.lower():
+                return True
+            current = current.__cause__ or current.__context__
+        return False
+
+    def _read_log(self, container: Any, stdout: bool, stderr: bool) -> str:
         try:
-            stream, _ = container.get_archive(path)
-            payload = b"".join(stream)
-            with tarfile.open(fileobj=io.BytesIO(payload), mode="r") as archive:
-                member = archive.extractfile(path.rsplit("/", 1)[-1])
-                if member is None:
-                    return ""
-                return member.read(self._settings.max_output_bytes).decode(
-                    "utf-8", errors="replace"
-                )
+            payload = container.logs(stdout=stdout, stderr=stderr)
+            return payload[: self._settings.max_output_bytes].decode(
+                "utf-8", errors="replace"
+            )
         except Exception:
             return ""
 
