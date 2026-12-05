@@ -30,7 +30,7 @@ Run manually:
 
 ```bash
 export PYTHONPATH=.
-celery -A services.worker.worker.tasks:celery_app call worker.tasks.requeue_stale_submissions
+celery -A db.worker_app:celery_app call worker.tasks.requeue_stale_submissions
 ```
 
 Student 4/5 should schedule this with Celery Beat, Jenkins, or Kubernetes CronJob.

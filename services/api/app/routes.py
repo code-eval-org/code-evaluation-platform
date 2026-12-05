@@ -26,11 +26,17 @@ def submit_submission(
     payload: SubmissionCreate,
     store: SubmissionStore = Depends(get_submission_store),
 ) -> SubmissionResponse:
-    detail = store.create(
-        problem_id=payload.problem_id,
-        code=payload.code,
-        submission_id=payload.submission_id,
-    )
+    try:
+        detail = store.create(
+            problem_id=payload.problem_id,
+            code=payload.code,
+            submission_id=payload.submission_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Problem not found",
+        ) from exc
     try:
         enqueue_submission(detail.submission.id)
     except Exception as exc:
