@@ -9,34 +9,65 @@ from services.worker.worker.store import get_evaluation_store
 from shared.celery import celery_app, enqueue_submission
 from shared.config import settings
 from shared.contracts import (
+    SampleRunResult,
     SandboxLimits,
     SandboxRunRequest,
     TestCaseContract,
     TestResultDraft,
 )
 from shared.enums import SubmissionStatus, TestResultStatus
-from shared.store_contracts import EvaluationJob
+from shared.store_contracts import EvaluationJob, SampleRunJob
+
+
+def _sandbox_limits(time_limit_ms: int, memory_limit_mb: int) -> SandboxLimits:
+    wall_timeout_ms = int(settings.sandbox_timeout_s * 1000)
+    wall_timeout_ms = max(wall_timeout_ms, time_limit_ms + 1000)
+    return SandboxLimits(
+        time_limit_ms=time_limit_ms,
+        memory_limit_mb=memory_limit_mb,
+        wall_timeout_ms=wall_timeout_ms,
+        pids_limit=settings.sandbox_pids_limit,
+        cpu_nanos=settings.sandbox_cpu_nanos,
+    )
+
+
+def _run_request(
+    run_id: str,
+    code: str,
+    test_case: TestCaseContract,
+    limits: SandboxLimits,
+) -> SandboxRunRequest:
+    return SandboxRunRequest(
+        run_id=run_id,
+        image=settings.sandbox_image,
+        code=code,
+        stdin=test_case.stdin,
+        limits=limits,
+    )
 
 
 def build_run_request(
     job: EvaluationJob,
     test_case: TestCaseContract,
 ) -> SandboxRunRequest:
-    wall_timeout_ms = int(settings.sandbox_timeout_s * 1000)
-    wall_timeout_ms = max(wall_timeout_ms, job.time_limit_ms + 1000)
-    limits = SandboxLimits(
-        time_limit_ms=job.time_limit_ms,
-        memory_limit_mb=job.memory_limit_mb,
-        wall_timeout_ms=wall_timeout_ms,
-        pids_limit=settings.sandbox_pids_limit,
-        cpu_nanos=settings.sandbox_cpu_nanos,
+    return _run_request(
+        f"{job.submission_id}:{test_case.id}",
+        job.code,
+        test_case,
+        _sandbox_limits(job.time_limit_ms, job.memory_limit_mb),
     )
-    return SandboxRunRequest(
-        run_id=f"{job.submission_id}:{test_case.id}",
-        image=settings.sandbox_image,
-        code=job.code,
-        stdin=test_case.stdin,
-        limits=limits,
+
+
+def build_sample_run_request(
+    job: SampleRunJob,
+    test_case: TestCaseContract,
+    run_id: str,
+) -> SandboxRunRequest:
+    return _run_request(
+        f"{run_id}:{test_case.id}",
+        job.code,
+        test_case,
+        _sandbox_limits(job.time_limit_ms, job.memory_limit_mb),
     )
 
 
@@ -87,6 +118,54 @@ def evaluate_submission(self: Task, submission_id: str) -> dict[str, str]:
         worker_settings.worker_id,
     )
     return {"submission_id": str(resolved_id), "status": final_status.value}
+
+
+@celery_app.task(name="worker.tasks.run_sample_tests")
+def run_sample_tests(run_id: str, problem_id: str, code: str) -> dict[str, object]:
+    resolved_problem_id = UUID(str(problem_id))
+    job = get_evaluation_store().get_sample_job(resolved_problem_id, code)
+    if job is None:
+        return SampleRunResult(
+            status=SubmissionStatus.ERROR,
+            message="Problem not found.",
+        ).model_dump(mode="json")
+    if not job.tests:
+        return SampleRunResult(
+            status=SubmissionStatus.ERROR,
+            message="No published sample tests are available for this problem.",
+        ).model_dump(mode="json")
+
+    client = SandboxClient()
+    drafts: list[TestResultDraft] = []
+    try:
+        for test_case in job.tests:
+            response = client.run(build_sample_run_request(job, test_case, run_id))
+            drafts.append(
+                evaluate_run(
+                    response,
+                    test_case.expected_stdout,
+                    job.output_mode,
+                    test_case.id,
+                )
+            )
+    except SandboxUnavailable as exc:
+        return SampleRunResult(
+            status=SubmissionStatus.ERROR,
+            message=f"The sample runner is unavailable: {exc}",
+        ).model_dump(mode="json")
+    except Exception as exc:
+        return SampleRunResult(
+            status=SubmissionStatus.ERROR,
+            message=f"The sample run failed: {exc}",
+        ).model_dump(mode="json")
+    finally:
+        client.close()
+
+    final_status = determine_final_status(drafts)
+    return SampleRunResult(
+        status=final_status,
+        results=drafts,
+    ).model_dump(mode="json")
 
 
 @celery_app.task(name="worker.tasks.requeue_stale_submissions")

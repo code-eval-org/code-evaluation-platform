@@ -26,6 +26,7 @@ class Settings:
     sandbox_cpu_nanos: int = _int("SANDBOX_CPU_NANOS", 250_000_000)
     sandbox_pids_limit: int = _int("SANDBOX_PIDS_LIMIT", 64)
     sandbox_timeout_s: float = _float("SANDBOX_TIMEOUT_S", 15.0)
+    sample_run_timeout_s: float = _float("SAMPLE_RUN_TIMEOUT_S", 20.0)
     stale_grace_s: int = _int("STALE_GRACE_S", 60)
     task_time_limit_s: int = _int("TASK_TIME_LIMIT_S", 30)
     task_soft_time_limit_s: int = _int("TASK_SOFT_TIME_LIMIT_S", 25)

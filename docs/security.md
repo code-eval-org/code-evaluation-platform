@@ -34,6 +34,9 @@ Sandbox Manager  Docker socket, fixed image allowlist, isolated runs
 ## Data handling
 
 - Hidden test cases live in PostgreSQL, loaded from the private problems repo.
-- Hidden tests are never returned by `/api/v1/problems` or `/api/v1/submissions/{id}`.
+- Hidden tests are never returned by `/api/v1/problems`, `/api/v1/sample-runs`, or
+  `/api/v1/submissions/{id}`.
+- `/api/v1/sample-runs` loads only `is_hidden = false` test cases and does not persist the
+  submitted code, sample verdicts, or test results.
 - Only test-case ids, statuses, actual stdout, stderr, exit codes, and durations are stored in `test_results`.
 - Keep secrets in environment variables and out of the repository.

@@ -95,6 +95,25 @@ def test_claim_for_a_problem_without_tests_returns_an_empty_test_list(evaluation
     assert evaluation_store.claim_job(submission_id, "w1").tests == ()
 
 
+# -------------------------------------------------------------- sample runs
+
+
+def test_sample_job_contains_only_published_tests(evaluation_store, problem):
+    job = evaluation_store.get_sample_job(problem.problem_id, "print(4)")
+
+    assert job is not None
+    assert job.problem_id == problem.problem_id
+    assert job.code == "print(4)"
+    assert (job.time_limit_ms, job.memory_limit_mb) == (5000, 256)
+    assert job.output_mode.value == "normalized"
+    assert {test.id for test in job.tests} == {problem.sample_id}
+    assert all(test.is_hidden is False for test in job.tests)
+
+
+def test_sample_job_for_an_unknown_problem_returns_none(evaluation_store):
+    assert evaluation_store.get_sample_job(uuid.uuid4(), "print(4)") is None
+
+
 # -------------------------------------------------------------- save_results
 
 

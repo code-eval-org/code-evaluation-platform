@@ -6,7 +6,7 @@ Main app monorepo for Project 4 — Distributed Code Evaluation Platform. It con
 
 Student 1 is the API/Worker developer. This repository contains only the Student 1 initial architecture:
 
-- FastAPI submission API: validation, store-interface calls, Celery enqueue, status/results, health endpoints.
+- FastAPI submission API: validation, sample runs, store-interface calls, Celery enqueue, status/results, health endpoints.
 - Celery worker: task orchestration, sandbox HTTP client, output comparison, store-interface calls, stale-job requeue task.
 - Shared contracts: Pydantic DTOs, store protocols, enums, Celery producer, settings.
 - Internal auth helper: bearer-token headers for calls to the sandbox manager.
@@ -34,7 +34,7 @@ Student 1 code talks to PostgreSQL only through the `SubmissionStore` and `Evalu
 ```text
 services/api/app/
   main.py          FastAPI application
-  routes.py        submission, result, problem, and health endpoints
+  routes.py        submission, sample-run, result, problem, and health endpoints
   dependencies.py  SubmissionStore injection hook for Student 2/deployment
   mappers.py       store-record to API-response conversion
   config.py        API runtime settings
@@ -70,8 +70,8 @@ See `db/README.md` for the predefined schema and implementation instructions own
 Student 1 provides only the required behavior contracts:
 
 - `SubmissionStore.ping/create/get/list_problems`
-- `EvaluationStore.claim_job/save_results/find_stale_running`
-- Storage-agnostic records: `SubmissionDetail`, `ProblemRecord`, `EvaluationJob`, `TestResultDraft`
+- `EvaluationStore.claim_job/get_sample_job/save_results/find_stale_running`
+- Storage-agnostic records: `SubmissionDetail`, `ProblemRecord`, `EvaluationJob`, `SampleRunJob`, `TestResultDraft`
 
 Student 2 implements those protocols in `db/adapters.py`, owns Alembic revisions in `db/migrations/`, and loads hidden tests with `db/seed/seed.py` from the private `code-evaluation-problems` repo. Hidden tests must not be shipped in application images.
 
@@ -104,7 +104,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open `http://localhost:3000`. Set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` if the API is not at `http://localhost:8000`. The API allows the Next.js dev origin through `FRONTEND_ORIGINS`.
+Open `http://localhost:3000`. Set `API_BASE_URL` in the frontend runtime environment if the API is not at `http://localhost:8000`. The API allows the Next.js origin through `FRONTEND_ORIGINS`.
 
 ## Running with the Student 2 adapter
 
@@ -137,7 +137,21 @@ celery -A services.worker.worker.tasks:celery_app call worker.tasks.requeue_stal
 
 ## API examples
 
-Submit:
+Run only the published sample tests:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/sample-runs \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "problem_id": "00000000-0000-0000-0000-000000000001",
+    "code": "n = int(input())\nprint(n * 2)\n"
+  }'
+```
+
+Returns the visible sample verdicts synchronously. Sample runs do not create submission or
+test-result rows and are not stored in submission history.
+
+Submit for full judging:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/submissions \
