@@ -18,6 +18,26 @@ Request body:
 
 Response: `202 Accepted` with a submission object whose status is `queued`.
 
+### POST `/api/v1/sample-runs`
+
+Request body:
+
+```json
+{
+  "problem_id": "00000000-0000-0000-0000-000000000002",
+  "code": "print(2)\n"
+}
+```
+
+Runs only test cases whose `is_hidden` flag is false and returns the verdicts synchronously.
+The endpoint waits up to `SAMPLE_RUN_TIMEOUT_S` for the worker. It returns `404` for an
+unknown problem, `504` when the sample run times out, and `503` when the worker or sandbox is
+unavailable.
+
+Response: `200 OK` with a transient result containing the same test-result fields as a
+submission, plus an optional `message`. Sample runs do not create submission or test-result
+rows and are not stored in history.
+
 ### GET `/api/v1/submissions/{submission_id}`
 
 Returns the submission with its current status and result records from `SubmissionStore`.
@@ -50,6 +70,11 @@ Task name: `worker.tasks.evaluate_submission`
 Arguments: `[submission_id]`
 
 The task id equals `submission_id`, which prevents duplicate queue entries for the same submission.
+
+Sample task name: `worker.tasks.run_sample_tests`
+
+Arguments: `[run_id, problem_id, code]`. The task loads only visible test cases through
+`EvaluationStore.get_sample_job()` and returns a transient result to the waiting API request.
 
 ## Worker to Sandbox Manager
 

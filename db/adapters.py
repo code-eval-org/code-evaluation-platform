@@ -32,6 +32,7 @@ from shared.enums import (
 from shared.store_contracts import (
     EvaluationJob,
     ProblemRecord,
+    SampleRunJob,
     SubmissionDetail,
     SubmissionRecord,
     TestResultRecord,
@@ -244,6 +245,32 @@ class SqlAlchemyEvaluationStore(_PostgresStore):
             return EvaluationJob(
                 submission_id=row.id,
                 code=row.code,
+                time_limit_ms=problem.time_limit_ms,
+                memory_limit_mb=problem.memory_limit_mb,
+                output_mode=OutputMode(problem.output_mode),
+                tests=tuple(TestCaseContract.model_validate(test) for test in tests),
+            )
+
+    def get_sample_job(
+        self,
+        problem_id: uuid.UUID,
+        code: str,
+    ) -> SampleRunJob | None:
+        with self._session() as session:
+            problem = session.get(Problem, problem_id)
+            if problem is None:
+                return None
+            tests = session.scalars(
+                select(TestCase)
+                .where(
+                    TestCase.problem_id == problem_id,
+                    TestCase.is_hidden.is_(False),
+                )
+                .order_by(TestCase.id)
+            ).all()
+            return SampleRunJob(
+                problem_id=problem.id,
+                code=code,
                 time_limit_ms=problem.time_limit_ms,
                 memory_limit_mb=problem.memory_limit_mb,
                 output_mode=OutputMode(problem.output_mode),

@@ -3,7 +3,7 @@ from uuid import uuid4
 from services.worker.worker import tasks
 from shared.contracts import SandboxRunResponse, TestCaseContract as CaseContract
 from shared.enums import OutputMode, SubmissionStatus
-from shared.store_contracts import EvaluationJob
+from shared.store_contracts import EvaluationJob, SampleRunJob
 
 
 class FakeEvaluationStore:
@@ -69,6 +69,56 @@ def test_evaluate_submission_writes_final_result(monkeypatch):
     assert result == {"submission_id": str(job.submission_id), "status": "passed"}
     assert store.saved["status"] is SubmissionStatus.PASSED
     assert store.saved["results"][0].duration_ms == 3
+
+
+def test_run_sample_tests_executes_only_the_sample_job(monkeypatch):
+    problem_id = uuid4()
+    test_case_id = uuid4()
+    job = SampleRunJob(
+        problem_id=problem_id,
+        code="print(4)",
+        time_limit_ms=1000,
+        memory_limit_mb=128,
+        output_mode=OutputMode.NORMALIZED,
+        tests=(
+            CaseContract(
+                id=test_case_id,
+                problem_id=problem_id,
+                stdin="2\n",
+                expected_stdout="4\n",
+                is_hidden=False,
+            ),
+        ),
+    )
+    requested = []
+
+    class FakeSampleStore:
+        def get_sample_job(self, requested_problem_id, code):
+            assert requested_problem_id == problem_id
+            assert code == "print(4)"
+            return job
+
+    class FakeSandboxClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def run(self, request):
+            requested.append(request)
+            return SandboxRunResponse(stdout="4\n", exit_code=0, duration_ms=2)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(tasks, "get_evaluation_store", lambda: FakeSampleStore())
+    monkeypatch.setattr(tasks, "SandboxClient", FakeSandboxClient)
+
+    result = tasks.run_sample_tests.run("run-id", str(problem_id), "print(4)")
+
+    assert result["status"] == "passed"
+    assert result["results"][0]["test_case_id"] == str(test_case_id)
+    assert result["results"][0]["actual_stdout"] == "4\n"
+    assert requested[0].run_id == f"run-id:{test_case_id}"
+    assert requested[0].stdin == "2\n"
 
 
 def test_requeue_stale_submissions_enqueues_each_id(monkeypatch):

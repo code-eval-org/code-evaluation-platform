@@ -108,6 +108,33 @@ def test_a_wrong_answer_is_failed(stack):
     assert stack.read(submission_id).json()["status"] == "failed"
 
 
+def test_a_sample_run_executes_only_visible_tests_and_persists_nothing(stack, monkeypatch, query):
+    class ImmediateSampleTask:
+        def __init__(self, run_id, problem_id, code):
+            self.args = (str(run_id), str(problem_id), code)
+
+        def get(self, timeout):
+            return tasks.run_sample_tests.apply(args=self.args).get()
+
+    def fake_enqueue(run_id, problem_id, code):
+        return ImmediateSampleTask(run_id, problem_id, code)
+
+    monkeypatch.setattr("services.api.app.routes.enqueue_sample_run", fake_enqueue)
+
+    response = stack.client.post(
+        "/api/v1/sample-runs",
+        json={"problem_id": str(stack.problem.problem_id), "code": DOUBLE},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "passed"
+    assert len(body["results"]) == 1
+    assert body["results"][0]["test_case_id"] == str(stack.problem.sample_id)
+    assert query("SELECT count(*) FROM submissions")[0][0] == 0
+    assert query("SELECT count(*) FROM test_results")[0][0] == 0
+
+
 def test_a_crashing_program_is_an_error(stack):
     submission_id = uuid.UUID(stack.submit(code="import sys; sys.exit(3)").json()["id"])
     assert stack.run_worker(submission_id)["status"] == "error"

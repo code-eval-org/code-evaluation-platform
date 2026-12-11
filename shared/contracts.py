@@ -38,8 +38,7 @@ class SandboxRunResponse(BaseModel):
     oom_killed: bool = False
 
 
-class SubmissionCreate(BaseModel):
-    submission_id: UUID | None = None
+class CodePayload(BaseModel):
     problem_id: UUID
     code: str
 
@@ -51,6 +50,14 @@ class SubmissionCreate(BaseModel):
         if len(value.encode("utf-8")) > settings.max_code_bytes:
             raise ValueError("code exceeds maximum allowed size")
         return value
+
+
+class SubmissionCreate(CodePayload):
+    submission_id: UUID | None = None
+
+
+class SampleRunCreate(CodePayload):
+    pass
 
 
 class ProblemResponse(BaseModel):
@@ -83,6 +90,12 @@ class TestResultDraft(BaseModel):
     duration_ms: int = 0
 
 
+class SampleRunResult(BaseModel):
+    status: SubmissionStatus
+    results: list[TestResultDraft] = Field(default_factory=list)
+    message: str | None = None
+
+
 class TestResultResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -104,6 +117,16 @@ class SubmissionResponse(BaseModel):
     created_at: datetime
     finished_at: datetime | None = None
     results: list[TestResultResponse] = Field(default_factory=list)
+
+
+class SampleRunResponse(BaseModel):
+    id: UUID
+    problem_id: UUID
+    status: SubmissionStatus
+    created_at: datetime
+    finished_at: datetime | None = None
+    results: list[TestResultResponse] = Field(default_factory=list)
+    message: str | None = None
 
 
 class HealthResponse(BaseModel):

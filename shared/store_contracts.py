@@ -54,6 +54,16 @@ class EvaluationJob:
     tests: tuple[TestCaseContract, ...]
 
 
+@dataclass(frozen=True)
+class SampleRunJob:
+    problem_id: UUID
+    code: str
+    time_limit_ms: int
+    memory_limit_mb: int
+    output_mode: OutputMode
+    tests: tuple[TestCaseContract, ...]
+
+
 class SubmissionStore(Protocol):
     def ping(self) -> None: ...
 
@@ -75,6 +85,12 @@ class EvaluationStore(Protocol):
         submission_id: UUID,
         worker_id: str,
     ) -> EvaluationJob | None: ...
+
+    def get_sample_job(
+        self,
+        problem_id: UUID,
+        code: str,
+    ) -> SampleRunJob | None: ...
 
     def save_results(
         self,

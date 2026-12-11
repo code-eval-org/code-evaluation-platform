@@ -25,6 +25,7 @@ celery_app.conf.update(
 )
 
 EVALUATION_TASK = "worker.tasks.evaluate_submission"
+SAMPLE_RUN_TASK = "worker.tasks.run_sample_tests"
 
 
 def enqueue_submission(submission_id: UUID | str):
@@ -32,5 +33,14 @@ def enqueue_submission(submission_id: UUID | str):
         EVALUATION_TASK,
         args=[str(submission_id)],
         task_id=str(submission_id),
+        queue="evaluation",
+    )
+
+
+def enqueue_sample_run(run_id: UUID | str, problem_id: UUID | str, code: str):
+    return celery_app.send_task(
+        SAMPLE_RUN_TASK,
+        args=[str(run_id), str(problem_id), code],
+        task_id=str(run_id),
         queue="evaluation",
     )
